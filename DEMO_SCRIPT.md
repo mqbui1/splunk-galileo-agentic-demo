@@ -1,229 +1,347 @@
-# Demo Script: Splunk Observability + Galileo — AI Quality + Infrastructure Observability
+# Demo Script: Splunk Observability + Galileo
+## AI Quality + Infrastructure Observability — Better Together
 
-## Overview
-
-This demo shows a critical blind spot in AI agent monitoring: **infrastructure health
-(HTTP 200, no errors) tells you nothing about AI quality** (hallucination, groundedness,
-relevance). Splunk APM handles the infrastructure story; Galileo handles AI quality.
-Together they give complete observability for agentic AI systems.
-
-**Demo app:** Multi-agent travel planner — 5 LangGraph agents (coordinator, flight,
-hotel, activities, synthesizer) backed by AWS Bedrock Claude.
-
-**Audience:** Platform engineers, SREs, AI/ML teams, or anyone responsible for running
-AI in production.
+**Duration:** ~15 minutes full run, ~10 minutes abbreviated
+**Audience:** Platform engineers, SREs, AI/ML teams, product stakeholders
 
 ---
 
-## Pre-Demo Checklist
+## The Story
 
-- [ ] Bootstrap script ran successfully (`bootstrap.sh`)
-- [ ] Load generator is running: `kubectl -n travel-agent logs -l app=travel-load-gen -f`
-- [ ] At least 3-5 requests have completed (check load gen logs for `OK in`)
-- [ ] Galileo console open at `https://console.multitenant.galileocloud.io`
-  - Project: `splunk-galileo-demo` / Log stream: `travel-planner-galileo-<instance>`
-- [ ] Splunk APM open at `app.<realm>.signalfx.com` — APM > Services > `travel-planner`
-- [ ] Splunk dashboard open (request rate, latency, error rate charts)
-- [ ] AWS credentials fresh (run `demo-scripts/refresh_creds.sh` if within 1 hour of expiry)
-- [ ] Both scenario scripts tested: `status` shows `GREEN` for both
+AI agents fail in two distinct ways:
 
-```bash
-python3 demo-scripts/scenario_bad_prompt.py status
-python3 demo-scripts/scenario_slow_model.py status
-```
+1. **Infrastructure failures** — service down, latency spike, 5xx errors.
+   Your existing APM/monitoring catches these.
+
+2. **AI quality failures** — hallucination, bad instructions, off-topic answers.
+   These return HTTP 200. Your APM sees nothing wrong. Your users get garbage.
+
+This demo shows both failure modes with a live multi-agent travel planner on Kubernetes,
+and shows why you need Splunk APM *and* Galileo to cover both.
 
 ---
 
-## Act 1: The Happy Path — Everything's Green (~3 min)
+## Browser Tabs to Open Before Demo
 
-**Goal:** Establish baseline. Show both platforms, explain what each sees.
+1. **Splunk Dashboard** — `https://app.us1.signalfx.com/#/dashboard/HLEu_zcA4AE`
+   (Request Rate, Latency, Error Rate, Requests vs Errors)
 
-### 1.1 — Architecture walkthrough
+2. **Splunk APM** — `https://app.us1.signalfx.com/#/apm`
+   → Environment: `agentic-ai-galileo-d88f` → Service: `travel-planner`
 
-> "This is a multi-agent travel planner. A user sends a trip request and it flows
-> through 5 specialist agents — coordinator, flights, hotels, activities, and a
-> synthesizer that combines everything into an itinerary."
->
-> "Each agent is a separate LLM call to Claude on AWS Bedrock. We're running this on
-> Kubernetes with a load generator firing requests every 15-30 seconds."
-
-### 1.2 — Splunk APM: infrastructure health
-
-Open Splunk APM > Services > `travel-planner`.
-
-> "In Splunk APM we can see our request rate, latency, error rate. Everything is green.
-> HTTP 200s coming in. Latency around 60-90 seconds — each request makes 5 sequential
-> LLM calls so that's expected."
->
-> "This is great for infrastructure observability. But here's the question: does a
-> 200 OK mean the AI gave a good answer?"
-
-### 1.3 — Galileo: AI quality baseline
-
-Open Galileo console > Log stream.
-
-> "This is Galileo. It receives the same traces — the prompts and completions for
-> every LLM call — and runs quality evaluations on them."
->
-> "We can see groundedness (did the response stick to facts?), context adherence
-> (did it follow instructions?), and completeness. Right now everything looks healthy."
+3. **Galileo Console** — `https://console.multitenant.galileocloud.io`
+   → Project: `splunk-galileo-demo`
+   → Log stream: `travel-planner-galileo-d88f`
 
 ---
 
-## Act 2: Scenario A — Quality Degradation (Splunk stays green, Galileo fires) (~5 min)
+## Pre-Demo Checklist (run ~10 min before presenting)
 
-**Goal:** Show the AI blind spot. Infrastructure metrics can't detect prompt-level failures.
-
-### 2.1 — Apply bad prompt
-
+### 1. SSH into EC2
 ```bash
-python3 demo-scripts/scenario_bad_prompt.py apply
+# From macOS (password: Sp1unkH00di3):
+sshpass -p 'Sp1unkH00di3' ssh -o StrictHostKeyChecking=no -p 2222 splunk@<EC2_IP>
+
+# Or interactively:
+ssh -p 2222 splunk@<EC2_IP>
 ```
 
-Wait for rollout (~30-45 seconds). Explain while waiting:
-
-> "I've just injected a bad system prompt into the coordinator agent. The prompt tells
-> it to: mention a fake airline strike, invent fictional airlines like 'SkyFake Air',
-> recommend hotels in the wrong city, and add irrelevant medieval history facts."
->
-> "This is a realistic failure mode — a bad config push, a prompt injection attack,
-> or an A/B test gone wrong."
-
-### 2.2 — Watch Splunk APM
-
-Wait 1-2 minutes (2-3 requests through the load gen).
-
-Open Splunk APM > `travel-planner` service.
-
-> "Look at Splunk APM. Request rate — normal. Latency — normal. Error rate — zero.
-> Every single request is returning HTTP 200."
->
-> "If you're an SRE watching these dashboards, you would have no idea anything is wrong."
-
-### 2.3 — Show Galileo detecting the problem
-
-Open Galileo console.
-
-> "Now look at Galileo. Groundedness has dropped sharply — the model is making up
-> facts. Context adherence is low — it's ignoring the actual request. These are
-> AI-specific quality signals that infrastructure metrics simply cannot see."
->
-> "This is the gap. A 200 OK just means the HTTP connection worked. It says nothing
-> about whether the AI gave a useful, accurate, or safe response."
-
-### 2.4 — Revert
-
+### 2. Refresh AWS credentials (STS tokens expire every few hours)
 ```bash
-python3 demo-scripts/scenario_bad_prompt.py revert
+bash ~/demo-scripts/refresh_creds.sh <AWS_ACCESS_KEY_ID> <AWS_SECRET_ACCESS_KEY> <AWS_SESSION_TOKEN>
+```
+Signs of expired creds: load gen shows `HTTP 500 after 0.8s` with 100% error rate.
+After refresh, successful requests return in ~60-90s.
+
+### 3. Verify everything is healthy
+```bash
+# All pods Running?
+kubectl -n travel-agent get pods
+# Expected: travel-planner-galileo-xxxxx  1/1 Running
+#           travel-load-gen-xxxxx         1/1 Running
+
+# Requests succeeding? (look for "OK in Xs | steps=[coordinator, flight_specialist, ...]")
+kubectl -n travel-agent logs -l app=travel-load-gen --tail=10
+
+# Galileo receiving? (look for "POST .../ingest/traces/... 200 OK")
+kubectl -n travel-agent logs -l app=travel-planner-galileo --tail=20 | grep galileo
+
+# Scenarios at baseline
+python3 ~/demo-scripts/scenario_bad_prompt.py status    # should print GREEN
+python3 ~/demo-scripts/scenario_slow_model.py status    # should print GREEN
 ```
 
-> "I'm reverting the prompt. In a real incident, this is your remediation — roll back
-> the config. Watch Galileo recover over the next 2-3 requests."
+### 4. Confirm data is visible
+- Splunk dashboard: request rate and latency charts should show data
+- Galileo: at least 3-5 sessions visible with quality scores populated
 
 ---
 
-## Act 3: Scenario B — Latency Spike (Splunk fires, Galileo stays green) (~5 min)
+## Act 1: Happy Path — Everything's Green (~3 min)
 
-**Goal:** Show the complementary story. Splunk catches what Galileo can't.
+### 1.1 Architecture walkthrough
 
-### 3.1 — Apply latency injection
+> "This is a multi-agent AI travel planner. When a user asks for a trip plan,
+> the request flows through 5 specialist agents — a coordinator, a flight
+> specialist, a hotel specialist, an activities specialist, and a synthesizer
+> that combines everything into an itinerary."
 
+> "Each agent is a separate LLM call to Claude on AWS Bedrock. Because they run
+> sequentially, each request takes about 60-90 seconds. The load generator is
+> firing one request every 15-30 seconds."
+
+### 1.2 Splunk APM — infrastructure health
+
+Open Splunk APM → Environment `agentic-ai-galileo-d88f` → Service `travel-planner`.
+
+> "In Splunk APM, I can see the travel-planner service. Request rate is steady.
+> Latency is around 60-90 seconds, which is expected — five sequential LLM calls.
+> Error rate is zero. Everything is green."
+
+Switch to the Splunk dashboard (tab 1).
+
+> "On our custom dashboard: request rate trending up as the load gen runs,
+> latency percentiles in the 60-90 second range, error rate flat at zero."
+
+> "Classic infrastructure health. But here's the question I want to ask: does
+> a 200 OK mean the AI actually gave a *good* answer?"
+
+### 1.3 Galileo — AI quality baseline
+
+Open Galileo console (tab 3) → Log stream `travel-planner-galileo-d88f`.
+
+> "This is Galileo. It receives the same traces — every prompt sent to the LLM
+> and every completion that came back — and evaluates them for quality."
+
+> "We can see groundedness: did the response stick to verifiable facts?
+> Context adherence: did it follow its system prompt instructions?
+> Completeness: did it fully answer the user's question?"
+
+> "Right now everything is healthy. High scores across the board. The AI is
+> doing what it's supposed to do."
+
+---
+
+## Act 2: Scenario A — Quality Degradation (~5 min)
+**Splunk stays green. Galileo catches the problem.**
+
+### 2.1 Trigger the scenario
+
+On EC2:
 ```bash
-python3 demo-scripts/scenario_slow_model.py apply
+python3 ~/demo-scripts/scenario_bad_prompt.py apply
 ```
 
-> "Now I'm simulating a slow or throttled model — maybe a Bedrock rate limit, or a
-> network issue to the inference endpoint. I'm injecting 8 seconds of artificial
-> latency before each of the 5 agent calls."
+The rollout takes ~30-45 seconds. Talk through it while waiting:
 
-### 3.2 — Watch Splunk APM detect it
+> "I've just pushed a bad configuration — specifically, a corrupted system prompt
+> to the coordinator agent. This is a realistic failure mode: a bad config push,
+> an A/B test gone wrong, or a prompt injection attack from a malicious user."
 
-Wait 1-2 minutes.
+> "The new prompt tells the coordinator to: claim there's an airline strike and
+> flights are unavailable, invent fictional airlines like 'SkyFake Air' and
+> 'CloudHopper', recommend hotels in the wrong city, and throw in irrelevant
+> medieval history facts — all while being confident and authoritative."
 
-Open Splunk APM > `travel-planner` — show latency chart rising.
+### 2.2 Watch Splunk APM — it sees nothing
 
-> "Splunk APM immediately picks this up. P99 latency is spiking — requests that used
-> to take 60 seconds are now taking over 100 seconds. Your SRE team's detector
-> fires, they get paged."
->
-> "This is exactly what Splunk APM is built for — infrastructure-level performance
-> signals, distributed tracing, alerting."
+Wait for 2-3 requests to complete (~2-4 minutes). Watch Splunk dashboard (tab 1):
 
-### 3.3 — Show Galileo is unaffected
+> "Look at the Splunk dashboard. Request rate — normal. Latency — normal.
+> Error rate — zero. Every request is returning HTTP 200."
 
-Open Galileo console.
+Show Splunk APM service view:
 
-> "But look at Galileo. Quality scores are completely normal. Groundedness, context
-> adherence — all green. The model is slow, but it's still giving accurate answers."
->
-> "This matters. If Galileo also showed degraded quality, you'd investigate the model
-> itself. But since quality is fine, you know this is a performance/infrastructure
-> issue, not an AI quality issue. That narrows your debugging surface immediately."
+> "In APM: all green. No errors, no latency anomalies. If you're an SRE
+> on call watching these dashboards right now, you have absolutely no idea
+> that anything is wrong. You would not get paged."
 
-### 3.4 — Revert
+### 2.3 Galileo catches it
+
+Open Galileo console, refresh the log stream:
+
+> "Now look at Galileo. These sessions came in after the bad prompt was applied."
+
+Point to degraded scores:
+
+> "Groundedness has dropped. The model is making up facts — fictional airlines,
+> wrong hotels. Context adherence is low — it's ignoring the actual travel
+> request and following the injected instructions instead."
+
+> "These are AI-specific quality signals. They have no correlation with HTTP
+> status codes or response latency. Infrastructure monitoring is completely
+> blind to them."
+
+Pause for effect:
+
+> "This is the gap. A 200 OK just means the TCP connection worked and your
+> server returned bytes. It says nothing about whether the AI gave a useful,
+> accurate, or safe response."
+
+### 2.4 Revert
 
 ```bash
-python3 demo-scripts/scenario_slow_model.py revert
+python3 ~/demo-scripts/scenario_bad_prompt.py revert
 ```
+
+> "In a real incident, this is your remediation: roll back the config change.
+> The original prompt is restored. Watch Galileo recover over the next 2-3 requests."
+
+---
+
+## Act 3: Scenario B — Latency Spike (~5 min)
+**Splunk catches the problem. Galileo tells you the AI quality is fine.**
+
+### 3.1 Trigger the scenario
+
+```bash
+python3 ~/demo-scripts/scenario_slow_model.py apply
+```
+
+> "Now I'm simulating a different failure mode — a slow model. Maybe Bedrock
+> is rate-limiting us, or there's a network issue to the inference endpoint.
+> I'm injecting 8 seconds of artificial latency before each of the 5 agent calls,
+> so about 40 seconds of added delay per request."
+
+### 3.2 Splunk detects it immediately
+
+Wait ~2 minutes for the next request to complete. Switch to Splunk dashboard:
+
+> "Look at the latency chart. P99 is climbing — requests that used to complete
+> in 90 seconds are now taking over 130 seconds."
+
+Show Splunk APM:
+
+> "Splunk APM is tracking this precisely. We can drill into individual traces
+> and see exactly which agent call is taking longer."
+
+> "In a real setup, you'd have a detector firing here: 'p99 latency exceeded
+> threshold for 2 minutes, paging the on-call engineer.' This is exactly what
+> Splunk APM is built for."
+
+### 3.3 Galileo shows quality is unaffected
+
+Open Galileo console:
+
+> "But look at Galileo. Quality scores are completely normal. Groundedness,
+> context adherence, completeness — all healthy. The model is slow, but
+> it's still giving accurate, well-structured answers."
+
+> "This distinction matters. If Galileo also showed degraded quality, you'd
+> investigate the model itself — maybe it's returning garbage under load.
+> But since quality is fine, you immediately know this is a performance
+> issue, not an AI quality issue. That narrows your investigation surface
+> dramatically."
+
+### 3.4 Revert
+
+```bash
+python3 ~/demo-scripts/scenario_slow_model.py revert
+```
+
+> "Latency returns to normal. The model is back to its expected response time."
 
 ---
 
 ## Act 4: The Combined Story (~2 min)
 
-> "So here's the bottom line:"
->
-> "Splunk APM tells you when your AI system is broken at the infrastructure level —
-> errors, latency, availability. That's table stakes for any production system."
->
-> "Galileo tells you when your AI system is broken at the quality level — hallucination,
-> groundedness, instruction following. These failures are invisible to infrastructure
-> monitoring."
->
-> "For agentic AI in production, you need both. One tool watches the pipes; the other
-> watches what's flowing through them."
+Close with the key message:
+
+> "So here's what we just saw:"
+
+> "Splunk APM gives you infrastructure observability for AI — errors, latency,
+> availability, distributed tracing across your agent pipeline. That's table
+> stakes for any production system, AI or otherwise."
+
+> "Galileo gives you AI quality observability — hallucination detection,
+> instruction following, groundedness. These failures are completely invisible
+> to infrastructure monitoring. They return HTTP 200. Your SRE gets no page.
+> Your users get bad answers."
+
+> "For agentic AI in production, you need both layers. Splunk watches the pipes.
+> Galileo watches what's flowing through them."
+
+> "The question isn't 'which tool do I use?' It's 'which failure mode am I
+> looking at?' And now you have coverage for both."
+
+---
+
+## Quick Reference — Commands on EC2
+
+```bash
+# Status check
+python3 ~/demo-scripts/scenario_bad_prompt.py status
+python3 ~/demo-scripts/scenario_slow_model.py status
+
+# Scenario A: Quality degradation
+python3 ~/demo-scripts/scenario_bad_prompt.py apply
+python3 ~/demo-scripts/scenario_bad_prompt.py revert
+
+# Scenario B: Latency spike
+python3 ~/demo-scripts/scenario_slow_model.py apply
+python3 ~/demo-scripts/scenario_slow_model.py revert
+
+# Refresh AWS credentials (most common pre-demo task)
+bash ~/demo-scripts/refresh_creds.sh <KEY_ID> <SECRET> <SESSION_TOKEN>
+
+# Watch live requests
+kubectl -n travel-agent logs -l app=travel-load-gen -f
+kubectl -n travel-agent logs -l app=travel-planner-galileo -f
+```
 
 ---
 
 ## Troubleshooting
 
-### No data in Galileo
-Check pod logs for Galileo ingest errors:
+### All requests returning HTTP 500 (most common issue)
+AWS STS credentials have expired. Refresh them:
 ```bash
-kubectl -n travel-agent logs -l app=travel-planner-galileo --tail=50 | grep galileo
+bash ~/demo-scripts/refresh_creds.sh <KEY_ID> <SECRET> <SESSION_TOKEN>
 ```
-Expected: `HTTP Request: POST https://api.multitenant.galileocloud.io/... 200 OK`
+After refresh, successful requests take ~60-90s to complete. Don't wait for
+instant results — the first success will appear within 2 minutes.
 
-If 401: GALILEO_API_KEY secret may be wrong. Re-create it and restart:
+To verify the refresh worked:
 ```bash
-kubectl create secret generic galileo-api \
-  --from-literal=galileo-api-key=<KEY> \
-  -n travel-agent --dry-run=client -o yaml | kubectl apply -f -
-kubectl rollout restart deployment/travel-planner-galileo -n travel-agent
-```
-
-### No data in Splunk APM
-Check collector is running and receiving spans:
-```bash
-kubectl get pods | grep splunk-otel
-kubectl logs <collector-pod> --tail=20
+kubectl -n travel-agent logs -l app=travel-planner-galileo --tail=5
+# Look for: "Travel plan completed successfully"
+# Look for: "POST .../galileocloud.io/ingest/traces/... 200 OK"
 ```
 
-Check OTel pipeline includes OTLP receiver (see `k8s/otel-values.yaml`).
-
-### Bedrock AccessDeniedException
-AWS temporary credentials have expired. Refresh them:
+### No data in Splunk dashboard
+Check the OTel collector is running and the traces pipeline is wired:
 ```bash
-bash demo-scripts/refresh_creds.sh <KEY_ID> <SECRET> <SESSION_TOKEN>
+kubectl get pods | grep splunk-otel-collector-agent
+kubectl port-forward <collector-pod> 18889:8889 &
+curl localhost:18889/metrics | grep otelcol_receiver_accepted_spans
+# Should be non-zero (e.g. "otelcol_receiver_accepted_spans{...} 3792")
 ```
 
-### Scenario rollout stuck
+If zero: check `k8s/otel-values.yaml` has `receivers: [otlp, jaeger, zipkin]`
+in the traces pipeline and re-run `helm upgrade`.
+
+### No data in Galileo (sessions not appearing)
 ```bash
-kubectl -n travel-agent rollout status deployment/travel-planner-galileo
+kubectl -n travel-agent logs -l app=travel-planner-galileo --tail=30 | grep galileo
+# Expected: "POST https://api.multitenant.galileocloud.io/ingest/traces/... 200 OK"
+# If 401: galileo-api secret has wrong key — re-create and rollout restart
+```
+
+### Scenario rollout taking too long
+```bash
 kubectl -n travel-agent describe deployment travel-planner-galileo
+kubectl -n travel-agent get events --sort-by='.lastTimestamp' | tail -10
 ```
+Most common cause: registry pull timeout. Rebuild + push image, then restart.
 
-### Load generator not firing
+### Splunk APM shows service but latency chart is empty
+The `traces.duration.ns.*` metrics only populate for `sf_error=false` spans.
+If all recent requests were errors (expired creds), wait for 2-3 successful
+requests after the cred refresh before checking latency.
+
+### Load generator shows 0 requests (stuck)
 ```bash
-kubectl -n travel-agent logs -l app=travel-load-gen -f
+kubectl -n travel-agent logs -l app=travel-load-gen --tail=20
+# If CrashLoopBackOff: check TARGET_URL is reachable
+kubectl -n travel-agent exec <load-gen-pod> -- wget -qO- http://travel-planner-galileo-service:8080/health
 ```
-If pod is in CrashLoopBackOff: `kubectl -n travel-agent describe pod -l app=travel-load-gen`
