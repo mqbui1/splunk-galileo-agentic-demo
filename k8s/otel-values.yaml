@@ -1,0 +1,31 @@
+# Splunk OTel Collector Helm values for the Galileo + Splunk demo
+# Install:
+#   helm upgrade --install splunk-otel-collector \
+#     splunk-otel-collector-chart/splunk-otel-collector \
+#     --values k8s/otel-values.yaml \
+#     --set splunkObservability.accessToken=<SPLUNK_ACCESS_TOKEN> \
+#     --set splunkObservability.realm=us1 \
+#     --set clusterName=<CLUSTER_NAME>
+
+splunkObservability:
+  profilingEnabled: true
+  logsEnabled: false
+
+agent:
+  config:
+    exporters:
+      signalfx:
+        # Required to send OTel histogram metrics (http.server.duration) to
+        # Splunk Observability so they appear in the AI Agents and dashboards.
+        send_otlp_histograms: true
+
+    service:
+      pipelines:
+        traces:
+          receivers:
+            - otlp
+            - jaeger
+            - zipkin
+          exporters:
+            - otlp_http
+            - signalfx

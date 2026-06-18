@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: travel-load-gen
+  namespace: travel-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: travel-load-gen
+  template:
+    metadata:
+      labels:
+        app: travel-load-gen
+    spec:
+      containers:
+        - name: load-gen
+          image: localhost:9999/agentic-ai-app:load-gen
+          imagePullPolicy: Always
+          env:
+            - name: TARGET_URL
+              value: "http://travel-planner-galileo-service:8080/travel/plan"
+            - name: MIN_DELAY_SECONDS
+              value: "15"
+            - name: MAX_DELAY_SECONDS
+              value: "30"
+            - name: REQUEST_TIMEOUT_SECONDS
+              value: "180"

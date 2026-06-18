@@ -1,0 +1,111 @@
+---
+# Secret: bedrock-api
+# Created by bootstrap.sh — not stored in repo
+# kubectl create secret generic bedrock-api \
+#   --from-literal=aws-access-key-id=... \
+#   --from-literal=aws-secret-access-key=... \
+#   --from-literal=aws-session-token=... \
+#   -n travel-agent
+
+---
+# Secret: galileo-api
+# Created by bootstrap.sh — not stored in repo
+# kubectl create secret generic galileo-api \
+#   --from-literal=galileo-api-key=... \
+#   -n travel-agent
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: instance-config
+  namespace: travel-agent
+data:
+  # Set by bootstrap.sh with the actual instance prefix
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=agentic-ai-galileo-INSTANCE"
+  GALILEO_LOG_STREAM: "travel-planner-galileo-INSTANCE"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: travel-planner-galileo
+  namespace: travel-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: travel-planner-galileo
+  template:
+    metadata:
+      labels:
+        app: travel-planner-galileo
+    spec:
+      containers:
+        - name: travel-planner
+          image: localhost:9999/agentic-ai-app:galileo
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: bedrock-api
+                  key: aws-access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bedrock-api
+                  key: aws-secret-access-key
+            - name: AWS_SESSION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: bedrock-api
+                  key: aws-session-token
+            - name: GALILEO_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: galileo-api
+                  key: galileo-api-key
+            - name: GALILEO_CONSOLE_URL
+              value: "https://console.multitenant.galileocloud.io"
+            - name: GALILEO_PROJECT
+              value: "splunk-galileo-demo"
+            - name: GALILEO_LOG_STREAM
+              valueFrom:
+                configMapKeyRef:
+                  name: instance-config
+                  key: GALILEO_LOG_STREAM
+            - name: AWS_DEFAULT_REGION
+              value: "us-west-2"
+            - name: BEDROCK_MODEL_ID
+              value: "arn:aws:bedrock:us-west-2:387769110234:application-inference-profile/fky19kpnw2m7"
+            - name: OTEL_SERVICE_NAME
+              value: "travel-planner"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              valueFrom:
+                configMapKeyRef:
+                  name: instance-config
+                  key: OTEL_RESOURCE_ATTRIBUTES
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://$(SPLUNK_OTEL_AGENT):4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: SPLUNK_OTEL_AGENT
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: travel-planner-galileo-service
+  namespace: travel-agent
+spec:
+  selector:
+    app: travel-planner-galileo
+  ports:
+    - port: 8080
+      targetPort: 8080
